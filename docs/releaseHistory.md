@@ -4,6 +4,14 @@
 
 All releases in the v0.x.x series are subject to breaking changes from one version to another.  After the release of v1.0.0, this project will be subject to [semantic versioning](http://semver.org/).
 
+## v0.5.2
+
+*Enhancements*
+
+- Updated the project to .NET 10.
+- Updated `fo-dicom` to v5.2.6.
+- Updated dependencies `System.Text.Json` and `Microsoft.Extensions.Logging` to v10.0.0.
+
 ## v0.5.1
 
 *Bug Fixes*
