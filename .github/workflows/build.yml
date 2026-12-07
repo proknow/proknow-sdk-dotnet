@@ -72,8 +72,8 @@ jobs:
       uses: docker/login-action@v3
       with:
         registry: epgcr.azurecr.io
-        username: ${{ secrets.AZURE_EPG_ACR_USERNAME }}
-        password: ${{ secrets.AZURE_EPG_ACR_PASSWORD }}
+        username: ${{ secrets.EPG_ACR_TOKEN_NAME }}
+        password: ${{ secrets.EPG_ACR_TOKEN_PASSWORD }}
 
     - name: Start dependency containers
       run: |
