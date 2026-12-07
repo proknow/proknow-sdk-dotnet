@@ -10,7 +10,7 @@ services:
     volumes:
       - postgres:/bitnami/postgresql
   minio:
-    image: quay.io/minio/minio:RELEASE.2020-09-26T03-44-56Z
+    image: proknow.azurecr.io/minio-build:2.20.0
     ports:
       - 9009:9000
     environment:
