@@ -65,8 +65,8 @@ jobs:
       uses: docker/login-action@v3
       with:
         registry: proknow.azurecr.io
-        username: ${{ secrets.AZURE_ACR_USERNAME }}
-        password: ${{ secrets.AZURE_ACR_PASSWORD }}
+        username: ${{ secrets.PROKNOW_ACR_TOKEN_NAME }}
+        password: ${{ secrets.PROKNOW_ACR_TOKEN_PASSWORD }}
 
     - name: Login to EPG ACR
       uses: docker/login-action@v3
