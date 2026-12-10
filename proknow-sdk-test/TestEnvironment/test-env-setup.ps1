@@ -16,6 +16,7 @@ function Invoke-Url {
                 Method = $Method
                 Headers = $Headers
                 TimeoutSec = 10
+                UseBasicParsing = $true
             }
             if ($Body -ne "") {
                 $params.Add("Body", $Body)
