@@ -8,11 +8,11 @@ All releases in the v0.x.x series are subject to breaking changes from one versi
 
 *Enhancements*
 
-- Updated `System.Text.Json` dependency version.
+- Upgraded the System.Text.Json dependency to a newer version.
 
 *Bug Fixes*
 
-- Fixed issue with `Uploads.GetUploadProcessingResultsAsync` sometimes missing upload processing updates.
+- Fixed an issue where Uploads.GetUploadProcessingResultsAsync occasionally failed to capture upload processing updates.
 
 ## v0.5.2
 
