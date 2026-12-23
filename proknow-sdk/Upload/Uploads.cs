@@ -24,6 +24,7 @@ namespace ProKnow.Upload
         private static readonly int UPLOAD_CHUNK_SIZE_IN_BYTES = 5 * 1024 * 1024;
         private static readonly int CHUNK_COPY_BUFFER_SIZE_IN_BYTES = 4 * 1024;
         private static readonly SemaphoreSlim _semaphore = new SemaphoreSlim(4);
+        private const int UNLISTED_UPLOAD_RESCAN_INTERVAL_IN_ROUNDS = 10;
         private static readonly List<int> DEFAULT_RETRY_DELAYS = Enumerable.Repeat(200, 5).Concat(Enumerable.Repeat(1000, 29)).ToList();
 
         /// <inheritdoc/>
@@ -79,7 +80,7 @@ namespace ProKnow.Upload
         }
 
         /// <inheritdoc/>
-        public async Task<IList<UploadResult>> UploadAsync(string workspace, IList<string> paths, 
+        public async Task<IList<UploadResult>> UploadAsync(string workspace, IList<string> paths,
             UploadFileOverrides overrides = null)
         {
             // Resolve the workspace
@@ -98,8 +99,12 @@ namespace ProKnow.Upload
             // Create the collection of unresolved uploads
             var unresolvedUploadResults = uploadResults.ToList();
 
-            // Query parameters for upload processing results
+            // Query parameters for upload processing results.
             Dictionary<string, object> queryParameters = null;
+
+            // The most recent "updated_at" observed for each unresolved upload ID
+            var lastObservedUpdatedAt = new Dictionary<string, long>();
+            var roundsSinceFullScan = 0;
 
             // Loop until all uploads are resolved or retries have been exhausted
             bool wereRetryDelaysExhausted = false;
@@ -110,7 +115,7 @@ namespace ProKnow.Upload
                 bool isPossiblyAnotherPageOfResults = true;
                 do
                 {
-                    // Get the next page of upload processing results by filtering those updated after the last one to reach terminal status on the previous page
+                    // Get the next page of upload processing results
                     var responseJson = await _proKnow.Requestor.GetAsync($"/workspaces/{workspace.Id}/uploads/", null, queryParameters);
                     var thisPageUploadProcessingResults = JsonSerializer.Deserialize<IList<UploadProcessingResult>>(responseJson);
 
@@ -132,6 +137,9 @@ namespace ProKnow.Upload
                             // Save the upload processing result
                             idToUploadProcessingResult[uploadProcessingResult.Id] = uploadProcessingResult;
 
+                            // Record when this upload was last updated for use in choosing where the next polling round starts
+                            lastObservedUpdatedAt[uploadProcessingResult.Id] = uploadProcessingResult.UpdatedAt;
+
                             // If its processing has reached a terminal status
                             if (_terminalStatuses.Contains(uploadProcessingResult.Status))
                             {
@@ -145,10 +153,12 @@ namespace ProKnow.Upload
                     }
 
                     // Remove any uploads that reached terminal status from the collection of unresolved uploads
+                    // and their last observed update in ProKnow.
                     foreach (var resolvedUploadId in resolvedUploadIds)
                     {
                         var index = unresolvedUploadResults.FindIndex(t => t.Id == resolvedUploadId);
                         unresolvedUploadResults.RemoveAt(index);
+                        lastObservedUpdatedAt.Remove(resolvedUploadId);
                     }
 
                     // If there is possibly another page of results
@@ -178,10 +188,15 @@ namespace ProKnow.Upload
                 {
                     wereRetryDelaysExhausted = true;
                 }
+
+                // Choose where the next round starts
+                queryParameters = GetNextRoundQueryParameters(queryParameters, unresolvedUploadResults, lastObservedUpdatedAt,
+                    ref roundsSinceFullScan);
             }
             while (unresolvedUploadResults.Count() > 0 && !wereRetryDelaysExhausted);
 
-            return new UploadProcessingResults() {
+            return new UploadProcessingResults()
+            {
                 Results = idToUploadProcessingResult.Values.ToList(),
                 WereRetryDelaysExhausted = wereRetryDelaysExhausted,
                 TotalRetryDelayInMsec = RetryDelays.Sum()
@@ -196,6 +211,55 @@ namespace ProKnow.Upload
 
             // Get the upload processing results
             return await GetUploadProcessingResultsAsync(workspaceItem, uploadResults);
+        }
+
+        /// <summary>
+        /// Determines the query parameters with which the next polling round should start
+        /// </summary>
+        /// <remarks>
+        /// The round start, which is where the first request of the next polling round starts, is chosen as follows:
+        /// <list type="number">
+        /// <item>If any unresolved upload has gone unlisted for <see cref="UNLISTED_UPLOAD_RESCAN_INTERVAL_IN_ROUNDS"/> rounds
+        /// since the last full scan, start from the beginning of the upload history (null).</item>
+        /// <item>Otherwise, if any unresolved upload has been observed, start at the earliest last observed "updated_at"
+        /// among the unresolved uploads.</item>
+        /// <item>Otherwise, continue from the cursor the previous round ended on.</item>
+        /// </list>
+        /// </remarks>
+        /// <param name="current">The query parameters (cursor) the previous round ended on</param>
+        /// <param name="unresolvedUploadResults">The uploads that have not yet reached a terminal status</param>
+        /// <param name="lastObservedUpdatedAt">The most recent "updated_at" observed for each upload ID</param>
+        /// <param name="roundsSinceFullScan">The number of rounds since the last start from the beginning</param>
+        /// <returns>The query parameters for the next round (null to start from the beginning)</returns>
+        private Dictionary<string, object> GetNextRoundQueryParameters(Dictionary<string, object> current,
+            IList<UploadResult> unresolvedUploadResults, IDictionary<string, long> lastObservedUpdatedAt, ref int roundsSinceFullScan)
+        {
+            roundsSinceFullScan++;
+
+            // Determine if any requested upload has not yet appeared in the ProKnow uploads queries
+            var hasUnlistedUpload = unresolvedUploadResults.Any(x => !lastObservedUpdatedAt.ContainsKey(x.Id));
+
+            // Build list of returned "updated_at" timestamps for any unresolved uploads
+            var observedUpdatedAts = unresolvedUploadResults
+                .Where(x => lastObservedUpdatedAt.ContainsKey(x.Id))
+                .Select(x => lastObservedUpdatedAt[x.Id])
+                .ToList();
+
+            if (hasUnlistedUpload && roundsSinceFullScan >= UNLISTED_UPLOAD_RESCAN_INTERVAL_IN_ROUNDS)
+            {
+                // Periodically signal a rescan of all uploads from the beginning in case an unlisted upload became listed late
+                roundsSinceFullScan = 0;
+                return null;
+            }
+            if (observedUpdatedAts.Count > 0)
+            {
+                // Start the next round at the earliest last observed update among the unresolved uploads
+                var pollingRoundStart = observedUpdatedAts.Min();
+                return new Dictionary<string, object>() { { "updated", pollingRoundStart } };
+            }
+
+            // Otherwise continue from the cursor the previous round ended on
+            return current;
         }
 
         /// <summary>
@@ -282,7 +346,6 @@ namespace ProKnow.Upload
                         await UploadChunkAsync(uploadChunkInfo);
                     }
                     ));
-                    
                 }
                 await Task.WhenAll(tasks);
             }

@@ -4,6 +4,16 @@
 
 All releases in the v0.x.x series are subject to breaking changes from one version to another.  After the release of v1.0.0, this project will be subject to [semantic versioning](http://semver.org/).
 
+## v0.5.3
+
+*Enhancements*
+
+- Upgraded the System.Text.Json dependency to a newer version.
+
+*Bug Fixes*
+
+- Fixed an issue where Uploads.GetUploadProcessingResultsAsync occasionally failed to capture upload processing updates.
+
 ## v0.5.2
 
 *Enhancements*
